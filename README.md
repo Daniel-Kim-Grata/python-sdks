@@ -314,20 +314,28 @@ await mic.aclose()
 ### Playing audio to speakers
 
 ```python
+import asyncio
+
 # Open the default output device
 player = devices.open_output()
+tracks = asyncio.Queue()
+on_disconnect = room.on("disconnected", lambda reason: tracks.put_nowait(None))
 
 # Add remote audio tracks to the player (typically in a track_subscribed handler)
 @room.on("track_subscribed")
 def on_track_subscribed(track: rtc.Track, publication, participant):
     if track.kind == rtc.TrackKind.KIND_AUDIO:
-        player.add_track(track)
+        tracks.put_nowait(track)
 
 # Start playback (mixes all added tracks)
-await player.start()
-
-# Clean up when done
-await player.aclose()
+try:
+    await player.start()
+    while (track := await tracks.get()) is not None:
+        await player.add_track(track)
+finally:
+    room.off("track_subscribed", on_track_subscribed)
+    room.off("disconnected", on_disconnect)
+    await player.aclose()
 ```
 
 ### Full duplex audio (microphone + speakers)
@@ -348,7 +356,7 @@ track = rtc.LocalAudioTrack.create_audio_track("mic", mic.source)
 await room.local_participant.publish_track(track)
 
 # Add remote tracks and start playback
-player.add_track(remote_audio_track)
+await player.add_track(remote_audio_track)
 await player.start()
 ```
 
